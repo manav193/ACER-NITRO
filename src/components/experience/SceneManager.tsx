@@ -23,7 +23,7 @@ import { isWebGLAvailable, prefersReducedMotion } from '@/lib/performance';
 import { CameraPresetName } from '@/lib/cameraPresets';
 import { LightingPresetName } from '@/lib/lightingPresets';
 import { KeyboardBacklightState } from '@/lib/keyboardLighting';
-import { FanHighlightMode, KeyboardHighlightMode, PortHighlightMode } from '@/components/3d/LaptopModel';
+import { FanHighlightMode, KeyboardHighlightMode, PortHighlightMode, VisualDebugMode } from '@/components/3d/LaptopModel';
 import { createMasterStoryTimeline } from '@/animations/storyTimeline';
 import { LaptopPartRegistry } from '@/lib/partRegistry';
 
@@ -38,6 +38,8 @@ export function SceneManager() {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [isRealGLB, setIsRealGLB] = useState(false);
   const [registryInfo, setRegistryInfo] = useState<LaptopPartRegistry>({});
+  const [meshList, setMeshList] = useState<string[]>([]);
+  const [isolatedMeshIndex, setIsolatedMeshIndex] = useState(0);
 
   // Active Telemetry & Presets
   const [activeSceneIndex, setActiveSceneIndex] = useState(1);
@@ -49,6 +51,7 @@ export function SceneManager() {
   const [fanHighlight, setFanHighlight] = useState<FanHighlightMode>('NONE');
   const [keyboardHighlight, setKeyboardHighlight] = useState<KeyboardHighlightMode>('NONE');
   const [portHighlight, setPortHighlight] = useState<PortHighlightMode>('NONE');
+  const [visualDebugMode, setVisualDebugMode] = useState<VisualDebugMode>('ALL_OVERLAYS');
   const [showAirflow, setShowAirflow] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -108,10 +111,13 @@ export function SceneManager() {
           fanHighlight={fanHighlight}
           keyboardHighlight={keyboardHighlight}
           portHighlight={portHighlight}
+          visualDebugMode={visualDebugMode}
+          isolatedMeshIndex={isolatedMeshIndex}
           showAirflow={showAirflow}
-          onModelLoaded={(isReal, reg) => {
+          onModelLoaded={(isReal, reg, mList) => {
             setIsRealGLB(isReal);
             if (reg) setRegistryInfo(reg);
+            if (mList) setMeshList(mList);
           }}
         />
       </div>
@@ -278,6 +284,9 @@ export function SceneManager() {
           fanHighlight={fanHighlight}
           keyboardHighlight={keyboardHighlight}
           portHighlight={portHighlight}
+          visualDebugMode={visualDebugMode}
+          isolatedMeshIndex={isolatedMeshIndex}
+          meshList={meshList}
           isRealGLB={isRealGLB}
           activeSceneName={activeSceneName}
           scrollProgress={scrollProgress}
@@ -285,6 +294,8 @@ export function SceneManager() {
           onCameraChange={(preset) => setCameraPreset(preset)}
           onLightingChange={(preset) => setLightingPreset(preset)}
           onBacklightChange={(state) => setBacklightState(state)}
+          onVisualDebugModeChange={(mode) => setVisualDebugMode(mode)}
+          onIsolatedMeshChange={(idx) => setIsolatedMeshIndex(idx)}
         />
       </div>
     </div>

@@ -6,7 +6,7 @@ import { Html } from '@react-three/drei';
 import { Environment } from './Environment';
 import { Lighting } from './Lighting';
 import { CameraRig } from './CameraRig';
-import { LaptopModel, FanHighlightMode, KeyboardHighlightMode, PortHighlightMode } from './LaptopModel';
+import { LaptopModel, FanHighlightMode, KeyboardHighlightMode, PortHighlightMode, VisualDebugMode } from './LaptopModel';
 import { CoolingAirflow } from './CoolingAirflow';
 import { SignalVisualization, SignalType } from './SignalVisualization';
 import { Effects } from './Effects';
@@ -24,8 +24,10 @@ interface NitroSceneProps {
   fanHighlight?: FanHighlightMode;
   keyboardHighlight?: KeyboardHighlightMode;
   portHighlight?: PortHighlightMode;
+  visualDebugMode?: VisualDebugMode;
+  isolatedMeshIndex?: number;
   showAirflow?: boolean;
-  onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry) => void;
+  onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry, meshList?: string[]) => void;
 }
 
 function SceneLoader() {
@@ -49,6 +51,8 @@ export function NitroScene({
   fanHighlight = 'NONE',
   keyboardHighlight = 'NONE',
   portHighlight = 'NONE',
+  visualDebugMode = 'ALL_OVERLAYS',
+  isolatedMeshIndex = 0,
   showAirflow = false,
   onModelLoaded,
 }: NitroSceneProps) {
@@ -83,6 +87,8 @@ export function NitroScene({
             fanHighlight={fanHighlight}
             keyboardHighlight={keyboardHighlight}
             portHighlight={portHighlight}
+            visualDebugMode={visualDebugMode}
+            isolatedMeshIndex={isolatedMeshIndex}
             onModelLoaded={onModelLoaded}
           />
           <CoolingAirflow active={showAirflow} />

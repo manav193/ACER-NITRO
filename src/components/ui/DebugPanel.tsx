@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { CameraPresetName } from '@/lib/cameraPresets';
 import { LightingPresetName } from '@/lib/lightingPresets';
 import { KeyboardBacklightState } from '@/lib/keyboardLighting';
-import { FanHighlightMode, KeyboardHighlightMode, PortHighlightMode } from '@/components/3d/LaptopModel';
+import { FanHighlightMode, KeyboardHighlightMode, PortHighlightMode, VisualDebugMode } from '@/components/3d/LaptopModel';
 import { LaptopPartRegistry } from '@/lib/partRegistry';
 
 interface DebugPanelProps {
@@ -14,6 +14,9 @@ interface DebugPanelProps {
   fanHighlight?: FanHighlightMode;
   keyboardHighlight?: KeyboardHighlightMode;
   portHighlight?: PortHighlightMode;
+  visualDebugMode?: VisualDebugMode;
+  isolatedMeshIndex?: number;
+  meshList?: string[];
   isRealGLB: boolean;
   activeSceneName?: string;
   scrollProgress?: number;
@@ -21,6 +24,8 @@ interface DebugPanelProps {
   onCameraChange?: (preset: CameraPresetName) => void;
   onLightingChange?: (preset: LightingPresetName) => void;
   onBacklightChange?: (state: KeyboardBacklightState) => void;
+  onVisualDebugModeChange?: (mode: VisualDebugMode) => void;
+  onIsolatedMeshChange?: (index: number) => void;
 }
 
 export function DebugPanel({
@@ -30,6 +35,9 @@ export function DebugPanel({
   fanHighlight = 'NONE',
   keyboardHighlight = 'NONE',
   portHighlight = 'NONE',
+  visualDebugMode = 'ALL_OVERLAYS',
+  isolatedMeshIndex = 0,
+  meshList = [],
   isRealGLB,
   activeSceneName = 'HERO',
   scrollProgress = 0,
@@ -37,6 +45,8 @@ export function DebugPanel({
   onCameraChange,
   onLightingChange,
   onBacklightChange,
+  onVisualDebugModeChange,
+  onIsolatedMeshChange,
 }: DebugPanelProps) {
   const [visible, setVisible] = useState(false);
 
@@ -88,6 +98,38 @@ export function DebugPanel({
           <span className="text-blue-400 font-bold">{Math.round(scrollProgress * 100)}%</span>
         </div>
 
+        <div>
+          <label className="text-nitro-muted block mb-1">Visual Debug Layer Mode:</label>
+          <select
+            value={visualDebugMode}
+            onChange={(e) => onVisualDebugModeChange?.(e.target.value as VisualDebugMode)}
+            className="w-full bg-nitro-bg border border-nitro-red/50 rounded px-2 py-1 text-nitro-red font-bold focus:outline-none"
+          >
+            <option value="ALL_OVERLAYS">ALL_OVERLAYS (GLB + Keycaps + Screen + Ports)</option>
+            <option value="GLB_ONLY">GLB_ONLY (Raw GLB Original Materials)</option>
+            <option value="GLB_KEYCAPS">GLB_KEYCAPS (GLB + Seated Keycaps Deck)</option>
+            <option value="GLB_DISPLAY">GLB_DISPLAY (GLB + Dynamic Screen Canvas)</option>
+            <option value="SINGLE_MESH_STEPPER">SINGLE_MESH_STEPPER (One GLB Mesh at a time)</option>
+          </select>
+        </div>
+
+        {visualDebugMode === 'SINGLE_MESH_STEPPER' && meshList.length > 0 ? (
+          <div>
+            <label className="text-amber-400 font-bold block mb-1">Isolate Single GLB Mesh ({isolatedMeshIndex + 1}/{meshList.length}):</label>
+            <select
+              value={isolatedMeshIndex}
+              onChange={(e) => onIsolatedMeshChange?.(parseInt(e.target.value, 10))}
+              className="w-full bg-nitro-bg border border-amber-500/80 rounded px-2 py-1 text-amber-300 font-bold focus:outline-none text-[10px]"
+            >
+              {meshList.map((mName, idx) => (
+                <option key={idx} value={idx}>
+                  {mName}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
         <div className="flex justify-between">
           <span className="text-nitro-muted">Fan Highlight Mode:</span>
           <span className="text-emerald-400 font-bold">{fanHighlight}</span>
@@ -106,23 +148,8 @@ export function DebugPanel({
         <div className="flex justify-between">
           <span className="text-nitro-muted">Model Asset:</span>
           <span className={isRealGLB ? 'text-green-400 font-bold' : 'text-amber-400 font-bold'}>
-            {isRealGLB ? 'GLB LOADED (3.05 MB)' : 'PROCEDURAL FALLBACK'}
+            {isRealGLB ? `GLB LOADED (${meshList.length} Meshes)` : 'PROCEDURAL FALLBACK'}
           </span>
-        </div>
-
-        <div className="flex justify-between">
-          <span className="text-nitro-muted">Procedural Keycaps:</span>
-          <span className="text-emerald-400 font-bold">ACTIVE (102 Keys)</span>
-        </div>
-
-        <div className="flex justify-between">
-          <span className="text-nitro-muted">Left Port Inserts:</span>
-          <span className="text-sky-400 font-bold">DC, Eth, HDMI, 2xUSB-A, USB-C</span>
-        </div>
-
-        <div className="flex justify-between">
-          <span className="text-nitro-muted">Right Port Inserts:</span>
-          <span className="text-purple-400 font-bold">1x USB-A, Headphone</span>
         </div>
 
         <div className="pt-2 border-t border-nitro-border/40">

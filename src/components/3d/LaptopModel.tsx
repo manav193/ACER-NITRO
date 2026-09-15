@@ -2,7 +2,7 @@
 
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { useGLTF, Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { MODEL_PATH } from '@/lib/constants';
 import { normalizeLaptopTransform } from '@/lib/normalization';
@@ -31,16 +31,54 @@ export type PortHighlightMode =
   | 'HEADPHONE'
   | 'ALL_PORTS';
 
+export type VisualDebugMode = 'ALL_OVERLAYS' | 'GLB_ONLY' | 'GLB_KEYCAPS' | 'GLB_DISPLAY' | 'SINGLE_MESH_STEPPER';
+
 interface LaptopModelProps {
   reducedMotion?: boolean;
   backlightState?: KeyboardBacklightState;
   fanHighlight?: FanHighlightMode;
   keyboardHighlight?: KeyboardHighlightMode;
   portHighlight?: PortHighlightMode;
-  onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry) => void;
+  visualDebugMode?: VisualDebugMode;
+  isolatedMeshIndex?: number;
+  onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry, meshList?: string[]) => void;
 }
 
-// BUG 1 FIX: GPU-Instanced Keycap Deck Mesh Overlay (102 Keys seated flush on Plane.077_10)
+function BoundingBoxOverlay({ target, color, label }: { target: THREE.Object3D | null; color: string; label: string }) {
+  const [boxData, setBoxData] = useState<{ center: THREE.Vector3; size: THREE.Vector3 } | null>(null);
+
+  useFrame(() => {
+    if (!target) return;
+    const box = new THREE.Box3().setFromObject(target);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    if (size.x > 0 && size.y > 0 && size.z > 0) {
+      setBoxData({ center, size });
+    }
+  });
+
+  if (!boxData) return null;
+
+  return (
+    <group position={boxData.center}>
+      <mesh>
+        <boxGeometry args={[boxData.size.x, boxData.size.y, boxData.size.z]} />
+        <meshBasicMaterial color={color} wireframe />
+      </mesh>
+      <Html center position={[0, boxData.size.y / 2 + 0.05, 0]}>
+        <div className="bg-black/90 text-white font-mono text-[9px] px-2 py-0.5 rounded border border-slate-700 whitespace-nowrap shadow-lg select-none pointer-events-none">
+          <span style={{ color }}>● {label}</span>
+          <br />
+          Size: [{boxData.size.x.toFixed(2)}, {boxData.size.y.toFixed(2)}, {boxData.size.z.toFixed(2)}]
+        </div>
+      </Html>
+    </group>
+  );
+}
+
+// GPU-Instanced Keycap Deck Mesh Overlay seated flush & symmetrically across Plane.077_10
 function InstancedKeycapDeck({
   backlightColor,
   backlightIntensity,
@@ -59,21 +97,22 @@ function InstancedKeycapDeck({
     if (!instancedRef.current) return;
 
     let index = 0;
-    const spacing = 0.062;
+    const spacingX = 0.062;
+    const spacingZ = 0.11; // Symmetrical Z coverage across full Plane.077_10 deck (-0.24 to +0.20)
 
     // Main Keyboard Block (5 rows x 15 cols)
     const startX = -0.92;
-    const startZ = -0.28;
+    const startZ = -0.24;
 
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 15; c++) {
         if (index >= keyCount) break;
 
-        const posX = startX + c * spacing;
-        const posZ = startZ + r * spacing;
+        const posX = startX + c * spacingX;
+        const posZ = startZ + r * spacingZ;
 
-        // Seated Y height Y = 0.0015 flush with Plane.077_10 deck surface
-        dummy.position.set(posX, 0.0015, posZ);
+        // Seated flush at Y = 0.001 relative to Plane.077_10 deck
+        dummy.position.set(posX, 0.001, posZ);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
 
@@ -86,10 +125,10 @@ function InstancedKeycapDeck({
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 4; c++) {
         if (index >= keyCount) break;
-        const posX = numpadStartX + c * spacing;
-        const posZ = startZ + r * spacing;
+        const posX = numpadStartX + c * spacingX;
+        const posZ = startZ + r * spacingZ;
 
-        dummy.position.set(posX, 0.0015, posZ);
+        dummy.position.set(posX, 0.001, posZ);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
 
@@ -111,9 +150,9 @@ function InstancedKeycapDeck({
       : backlightIntensity;
 
   return (
-    <group position={[0, 0.001, 0]}>
+    <group position={[0, 0.0005, 0]}>
       <instancedMesh ref={instancedRef} args={[undefined, undefined, keyCount]}>
-        <boxGeometry args={[0.055, 0.003, 0.055]} />
+        <boxGeometry args={[0.055, 0.002, 0.055]} />
         <meshStandardMaterial
           color="#161820"
           emissive={emissiveColor}
@@ -134,12 +173,17 @@ export function LaptopModel({
   fanHighlight = 'NONE',
   keyboardHighlight = 'NONE',
   portHighlight = 'NONE',
+  visualDebugMode = 'ALL_OVERLAYS',
+  isolatedMeshIndex = 0,
   onModelLoaded,
 }: LaptopModelProps) {
   const groupRef = useRef<THREE.Group>(null);
   const [modelStatus, setModelStatus] = useState<'LOADING' | 'SUCCESS' | 'ERROR'>('LOADING');
   const registryRef = useRef<LaptopPartRegistry>({});
   const normalizedSceneRef = useRef<THREE.Object3D | null>(null);
+  const meshNodesRef = useRef<THREE.Mesh[]>([]);
+  const deckNodeRef = useRef<THREE.Object3D | null>(null);
+  const displayNodeRef = useRef<THREE.Object3D | null>(null);
 
   // Dynamic 165Hz Display Texture Generator
   const displayCanvas = useMemo(() => {
@@ -194,9 +238,7 @@ export function LaptopModel({
     ctx.fillText('AMD RYZEN 5 6600H  •  NVIDIA GEFORCE RTX 3050', 512, 490);
 
     const texture = new THREE.CanvasTexture(canvas);
-    // BUG 4 FIX: Orient screen canvas texture right side up (180 deg rotation around center)
-    texture.center.set(0.5, 0.5);
-    texture.rotation = Math.PI;
+    texture.flipY = false;
     return texture;
   }, []);
 
@@ -234,15 +276,46 @@ export function LaptopModel({
       const reg = registerLaptopParts(gltfData.scene);
       registryRef.current = reg;
 
-      // BUG 2 FIX: Target ONLY actual display screen mesh primitive (Object_8 / Material Display)
-      // Set FrontSide to prevent screen texture from leaking through the rear lid or bezel
+      // Extract all GLB meshes for isolation stepper & logging
+      const meshes: THREE.Mesh[] = [];
+      gltfData.scene.traverse((child: any) => {
+        if (child.isMesh) {
+          meshes.push(child);
+          const meshName = child.name ? child.name.toLowerCase() : '';
+          if (meshName.includes('plane.077') || meshName.includes('keyboard')) {
+            deckNodeRef.current = child;
+          }
+          if (meshName === 'object_8') {
+            displayNodeRef.current = child;
+          }
+        }
+      });
+      meshNodesRef.current = meshes;
+
+      const meshNames = meshes.map((m, idx) => `[${idx}] ${m.name || 'unnamed'} (${(m.material as any)?.name || 'no-mat'})`);
+
+      // Handle SINGLE_MESH_STEPPER mode
+      if (visualDebugMode === 'SINGLE_MESH_STEPPER') {
+        meshes.forEach((m, idx) => {
+          m.visible = idx === isolatedMeshIndex;
+        });
+      } else {
+        meshes.forEach((m) => {
+          m.visible = true;
+        });
+      }
+
+      // STRICT MESH TARGETING: Target ONLY actual physical screen mesh primitive object_8
+      const shouldApplyDisplay = visualDebugMode === 'ALL_OVERLAYS' || visualDebugMode === 'GLB_DISPLAY';
+
       gltfData.scene.traverse((child: any) => {
         if (child.isMesh && child.material) {
-          const matName = child.material.name ? child.material.name.toLowerCase() : '';
           const meshName = child.name ? child.name.toLowerCase() : '';
 
-          if ((matName === 'display' || meshName === 'object_8') && displayCanvas) {
+          if (meshName === 'object_8' && displayCanvas && shouldApplyDisplay) {
             child.material.map = displayCanvas;
+            child.material.color = new THREE.Color('#ffffff');
+            child.material.emissive = new THREE.Color('#000000');
             child.material.side = THREE.FrontSide;
             child.material.needsUpdate = true;
           }
@@ -250,22 +323,20 @@ export function LaptopModel({
       });
 
       setModelStatus('SUCCESS');
-      onModelLoaded?.(true, reg);
+      onModelLoaded?.(true, reg, meshNames);
     } else {
       if (groupRef.current) {
         const reg = registerLaptopParts(groupRef.current);
         registryRef.current = reg;
         setModelStatus('ERROR');
-        onModelLoaded?.(false, reg);
+        onModelLoaded?.(false, reg, []);
       }
     }
-  }, [gltfData, displayCanvas, onModelLoaded]);
+  }, [gltfData, displayCanvas, visualDebugMode, isolatedMeshIndex, onModelLoaded]);
 
-  // Frame Loop for gentle idle movement if enabled
-  useFrame((state) => {
-    if (reducedMotion || !groupRef.current) return;
-    const t = state.clock.getElapsedTime();
-    groupRef.current.position.y += Math.sin(t * 1.5) * 0.0003;
+  // Remove additive position drift! GSAP/LaptopController owns animation position.
+  useFrame(() => {
+    // Zero Y-position mutation inside useFrame
   });
 
   const backlightConfig = BACKLIGHT_STATES[backlightState] || BACKLIGHT_STATES.ACTIVE;
@@ -336,24 +407,45 @@ export function LaptopModel({
     }
   }, [modelStatus, keyboardHighlight, nitroSenseEmissive, nitroSenseIntensity, trackpadEmissive, trackpadIntensity]);
 
+  const showKeycaps = visualDebugMode === 'ALL_OVERLAYS' || visualDebugMode === 'GLB_KEYCAPS';
+  const showPortInserts = visualDebugMode === 'ALL_OVERLAYS';
+  const activeIsolatedMesh = meshNodesRef.current[isolatedMeshIndex] || null;
+
   // Real GLB Scene render (SUCCESS status state guarantees 100% deterministic model render)
-  // BUG 3 FIX: Presentation position = [0, 0.02, 0] raises laptop into perfect hero composition framing
   if (modelStatus === 'SUCCESS' && gltfData?.scene) {
     return (
-      <group ref={groupRef} position={[0, 0.02, 0]} rotation={[0.15, -0.45, 0.05]}>
+      <group ref={groupRef} position={[0, 0.0, 0]} rotation={[0.15, -0.45, 0.05]}>
         <primitive object={gltfData.scene} />
 
         {/* GPU-Instanced Keycap Deck Overlay (102 Keys seated flush on Plane.077_10) */}
-        <InstancedKeycapDeck
-          backlightColor={backlightConfig.color}
-          backlightIntensity={backlightConfig.intensity}
-          keyboardHighlight={keyboardHighlight}
-        />
+        {showKeycaps ? (
+          <InstancedKeycapDeck
+            backlightColor={backlightConfig.color}
+            backlightIntensity={backlightConfig.intensity}
+            keyboardHighlight={keyboardHighlight}
+          />
+        ) : null}
+
+        {/* Bounding Box Debug Overlay with Colored Labels */}
+        {visualDebugMode === 'SINGLE_MESH_STEPPER' && activeIsolatedMesh ? (
+          <BoundingBoxOverlay
+            target={activeIsolatedMesh}
+            color="#f59e0b"
+            label={`Isolated Mesh: ${activeIsolatedMesh.name || 'unnamed'}`}
+          />
+        ) : null}
+
+        {visualDebugMode !== 'GLB_ONLY' ? (
+          <>
+            <BoundingBoxOverlay target={deckNodeRef.current} color="#10b981" label="Keyboard Deck (Plane.077_10)" />
+            <BoundingBoxOverlay target={displayNodeRef.current} color="#3b82f6" label="Display Screen Primitive (object_8)" />
+          </>
+        ) : null}
 
         {/* Spatial Overlay for Copilot Key */}
-        {keyboardHighlight === 'COPILOT' || keyboardHighlight === 'FULL_INPUT' ? (
-          <mesh position={[0.22, 0.004, 0.38]}>
-            <boxGeometry args={[0.08, 0.003, 0.08]} />
+        {showKeycaps && (keyboardHighlight === 'COPILOT' || keyboardHighlight === 'FULL_INPUT') ? (
+          <mesh position={[0.22, 0.003, 0.38]}>
+            <boxGeometry args={[0.08, 0.002, 0.08]} />
             <meshStandardMaterial
               color="#3b82f6"
               emissive={copilotEmissive}
@@ -368,97 +460,101 @@ export function LaptopModel({
         ) : null}
 
         {/* Physical Port Recess Inserts (Left Chassis Edge: DC, Ethernet, HDMI, 2x USB-A, USB-C) */}
-        <group position={[-1.205, -0.01, 0]}>
-          {/* DC Power */}
-          <mesh position={[0, 0, -0.4]}>
-            <boxGeometry args={[0.015, 0.025, 0.07]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={portHighlight === 'POWER_ETHERNET' ? '#ff3b00' : leftPortsEmissive}
-              emissiveIntensity={portHighlight === 'POWER_ETHERNET' ? 0.9 : leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          {/* Ethernet RJ-45 */}
-          <mesh position={[0, 0, -0.25]}>
-            <boxGeometry args={[0.015, 0.025, 0.11]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={portHighlight === 'POWER_ETHERNET' ? '#ff3b00' : leftPortsEmissive}
-              emissiveIntensity={portHighlight === 'POWER_ETHERNET' ? 0.9 : leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          {/* HDMI */}
-          <mesh position={[0, 0, -0.1]}>
-            <boxGeometry args={[0.015, 0.02, 0.09]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={portHighlight === 'HDMI' ? '#3b82f6' : leftPortsEmissive}
-              emissiveIntensity={portHighlight === 'HDMI' ? 0.9 : leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          {/* USB-A 1 (Left) */}
-          <mesh position={[0, 0, 0.08]}>
-            <boxGeometry args={[0.015, 0.018, 0.07]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={leftPortsEmissive}
-              emissiveIntensity={leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          {/* USB-A 2 (Left) */}
-          <mesh position={[0, 0, 0.25]}>
-            <boxGeometry args={[0.015, 0.018, 0.07]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={leftPortsEmissive}
-              emissiveIntensity={leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          {/* USB-C */}
-          <mesh position={[0, 0, 0.45]}>
-            <boxGeometry args={[0.015, 0.012, 0.07]} />
-            <meshStandardMaterial
-              color="#38bdf8"
-              emissive={portHighlight === 'USB_C' ? '#38bdf8' : leftPortsEmissive}
-              emissiveIntensity={portHighlight === 'USB_C' ? 1.0 : leftPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-        </group>
+        {showPortInserts ? (
+          <>
+            <group position={[-1.205, -0.01, 0]}>
+              {/* DC Power */}
+              <mesh position={[0, 0, -0.4]}>
+                <boxGeometry args={[0.015, 0.025, 0.07]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={portHighlight === 'POWER_ETHERNET' ? '#ff3b00' : leftPortsEmissive}
+                  emissiveIntensity={portHighlight === 'POWER_ETHERNET' ? 0.9 : leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              {/* Ethernet RJ-45 */}
+              <mesh position={[0, 0, -0.25]}>
+                <boxGeometry args={[0.015, 0.025, 0.11]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={portHighlight === 'POWER_ETHERNET' ? '#ff3b00' : leftPortsEmissive}
+                  emissiveIntensity={portHighlight === 'POWER_ETHERNET' ? 0.9 : leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              {/* HDMI */}
+              <mesh position={[0, 0, -0.1]}>
+                <boxGeometry args={[0.015, 0.02, 0.09]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={portHighlight === 'HDMI' ? '#3b82f6' : leftPortsEmissive}
+                  emissiveIntensity={portHighlight === 'HDMI' ? 0.9 : leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              {/* USB-A 1 (Left) */}
+              <mesh position={[0, 0, 0.08]}>
+                <boxGeometry args={[0.015, 0.018, 0.07]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={leftPortsEmissive}
+                  emissiveIntensity={leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              {/* USB-A 2 (Left) */}
+              <mesh position={[0, 0, 0.25]}>
+                <boxGeometry args={[0.015, 0.018, 0.07]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={leftPortsEmissive}
+                  emissiveIntensity={leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              {/* USB-C */}
+              <mesh position={[0, 0, 0.45]}>
+                <boxGeometry args={[0.015, 0.012, 0.07]} />
+                <meshStandardMaterial
+                  color="#38bdf8"
+                  emissive={portHighlight === 'USB_C' ? '#38bdf8' : leftPortsEmissive}
+                  emissiveIntensity={portHighlight === 'USB_C' ? 1.0 : leftPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+            </group>
 
-        {/* Physical Port Recess Inserts (Right Chassis Edge: USB-A, 3.5mm Headphone) */}
-        <group position={[1.205, -0.01, 0]}>
-          <mesh position={[0, 0, 0.1]}>
-            <boxGeometry args={[0.015, 0.02, 0.07]} />
-            <meshStandardMaterial
-              color="#334155"
-              emissive={portHighlight === 'RIGHT_USB_A' ? '#3b82f6' : rightPortsEmissive}
-              emissiveIntensity={portHighlight === 'RIGHT_USB_A' ? 0.9 : rightPortsIntensity}
-              metalness={0.9}
-            />
-          </mesh>
-          <mesh position={[0, 0, 0.3]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.015, 16]} />
-            <meshStandardMaterial
-              color="#1e293b"
-              emissive={portHighlight === 'HEADPHONE' ? '#a855f7' : rightPortsEmissive}
-              emissiveIntensity={portHighlight === 'HEADPHONE' ? 0.9 : rightPortsIntensity}
-              metalness={0.8}
-            />
-          </mesh>
-        </group>
+            {/* Physical Port Recess Inserts (Right Chassis Edge: USB-A, 3.5mm Headphone) */}
+            <group position={[1.205, -0.01, 0]}>
+              <mesh position={[0, 0, 0.1]}>
+                <boxGeometry args={[0.015, 0.02, 0.07]} />
+                <meshStandardMaterial
+                  color="#334155"
+                  emissive={portHighlight === 'RIGHT_USB_A' ? '#3b82f6' : rightPortsEmissive}
+                  emissiveIntensity={portHighlight === 'RIGHT_USB_A' ? 0.9 : rightPortsIntensity}
+                  metalness={0.9}
+                />
+              </mesh>
+              <mesh position={[0, 0, 0.3]} rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.01, 0.01, 0.015, 16]} />
+                <meshStandardMaterial
+                  color="#1e293b"
+                  emissive={portHighlight === 'HEADPHONE' ? '#a855f7' : rightPortsEmissive}
+                  emissiveIntensity={portHighlight === 'HEADPHONE' ? 0.9 : rightPortsIntensity}
+                  metalness={0.8}
+                />
+              </mesh>
+            </group>
+          </>
+        ) : null}
       </group>
     );
   }
 
   // Production-grade procedural model fallback (Only on ERROR status state)
   return (
-    <group ref={groupRef} position={[0, 0.02, 0]} rotation={[0.15, -0.45, 0.05]}>
+    <group ref={groupRef} position={[0, 0.0, 0]} rotation={[0.15, -0.45, 0.05]}>
       {/* BASE CHASSIS */}
       <mesh name="chassis" position={[0, -0.04, 0]} castShadow receiveShadow>
         <boxGeometry args={[2.4, 0.08, 1.6]} />
