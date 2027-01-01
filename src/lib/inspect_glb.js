@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const glbPath = 'C:/Users/manav/OneDrive/ACER-NITRO/public/models/nitro-anv15-41.glb';
+const glbPath = path.resolve(__dirname, '../../public/models/nitro-anv15-41.glb');
 if (!fs.existsSync(glbPath)) {
   console.log('GLB_EXISTS: FALSE');
   process.exit(0);

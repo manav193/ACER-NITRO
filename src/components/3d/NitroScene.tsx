@@ -26,6 +26,7 @@ interface NitroSceneProps {
   portHighlight?: PortHighlightMode;
   visualDebugMode?: VisualDebugMode;
   isolatedMeshIndex?: number;
+  showDebugOverlays?: boolean;
   showAirflow?: boolean;
   onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry, meshList?: string[]) => void;
 }
@@ -53,6 +54,7 @@ export function NitroScene({
   portHighlight = 'NONE',
   visualDebugMode = 'ALL_OVERLAYS',
   isolatedMeshIndex = 0,
+  showDebugOverlays = false,
   showAirflow = false,
   onModelLoaded,
 }: NitroSceneProps) {
@@ -89,6 +91,7 @@ export function NitroScene({
             portHighlight={portHighlight}
             visualDebugMode={visualDebugMode}
             isolatedMeshIndex={isolatedMeshIndex}
+            showDebugOverlays={showDebugOverlays}
             onModelLoaded={onModelLoaded}
           />
           <CoolingAirflow active={showAirflow} />

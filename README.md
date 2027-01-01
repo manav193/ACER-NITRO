@@ -115,9 +115,9 @@ All hardware parameters displayed across the application are strictly restricted
 The repository is built with an authoritative GLB drop-in loader boundary:
 
 - **Expected Path**: `public/models/nitro-anv15-41.glb`
-- **Asset Status**: The physical GLB asset file is currently absent on disk.
-- **Fallback Architecture**: `LaptopModel.tsx` detects asset availability. When `nitro-anv15-41.glb` is absent, the application renders a high-tech procedural 3D laptop model without layout shifts, console errors, or broken states.
-- **Normalization Pipeline**: When `nitro-anv15-41.glb` is dropped into `public/models/`, `normalizeLaptopTransform` automatically centers geometry at `[0, 0, 0]` and scales bounding width to `2.4` units, allowing the production GLB to immediately inherit all existing camera presets and timeline keyframes.
+- **Asset Status**: The physical GLB asset (`public/models/nitro-anv15-41.glb`) is included in the repository and loaded automatically via React Three Fiber `useGLTF`.
+- **Fallback Architecture**: `LaptopModel.tsx` wraps the GLB loader in an error boundary. If `nitro-anv15-41.glb` is missing or fails to load, the application gracefully renders a procedural 3D laptop fallback without layout shifts or crashes.
+- **Normalization Pipeline**: `normalizeLaptopTransform` automatically centers geometry at `[0, 0, 0]` and scales bounding width to `2.4` units so the GLB model inherits all existing camera presets and timeline keyframes.
 
 ---
 
@@ -141,7 +141,7 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ### Development Telemetry Inspector
-Press `Shift + D` or append `?debug=true` to the URL to toggle the 3D Telemetry Debug Inspector overlay.
+Press `Shift + D` (or `Esc` to close) or append `?debug=true` to the URL to toggle the 3D Telemetry Debug Inspector overlay.
 
 ---
 
@@ -150,6 +150,9 @@ Press `Shift + D` or append `?debug=true` to the URL to toggle the 3D Telemetry 
 ```bash
 # Typecheck validation
 npm run typecheck
+
+# Lint validation
+npm run lint
 
 # Production build
 npm run build
@@ -166,11 +169,15 @@ npm run start
 ACER-NITRO/
 ├── public/
 │   └── models/
+│       ├── nitro-anv15-41.glb
 │       └── README.md
 ├── src/
 │   ├── animations/
+│   │   ├── camera.ts
+│   │   ├── laptop.ts
 │   │   ├── laptopController.ts
-│   │   └── storyTimeline.ts
+│   │   ├── storyTimeline.ts
+│   │   └── timelines.ts
 │   ├── app/
 │   │   ├── globals.css
 │   │   ├── layout.tsx
@@ -193,6 +200,7 @@ ACER-NITRO/
 │   │   │   └── ProductExplorer.tsx
 │   │   ├── sections/
 │   │   │   ├── CoolingSection.tsx
+│   │   │   ├── CoolingTransitionSection.tsx
 │   │   │   ├── CpuSection.tsx
 │   │   │   ├── DisplaySection.tsx
 │   │   │   ├── FinaleSection.tsx
@@ -202,7 +210,8 @@ ACER-NITRO/
 │   │   │   ├── MemorySection.tsx
 │   │   │   ├── PortsSection.tsx
 │   │   │   ├── SpecOverviewSection.tsx
-│   │   │   └── StorageSection.tsx
+│   │   │   ├── StorageSection.tsx
+│   │   │   └── WebcamSection.tsx
 │   │   └── ui/
 │   │       ├── DebugPanel.tsx
 │   │       ├── DevModelNotice.tsx
@@ -219,9 +228,11 @@ ACER-NITRO/
 │   │   └── performance.ts
 │   └── types/
 │       └── index.ts
+├── .eslintrc.json
 ├── .gitignore
 ├── next.config.js
 ├── package.json
+├── postcss.config.js
 ├── tailwind.config.js
 └── tsconfig.json
 ```

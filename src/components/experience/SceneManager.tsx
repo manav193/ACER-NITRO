@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import gsap from 'gsap';
 import { Hero } from '@/components/sections/Hero';
@@ -40,6 +40,7 @@ export function SceneManager() {
   const [registryInfo, setRegistryInfo] = useState<LaptopPartRegistry>({});
   const [meshList, setMeshList] = useState<string[]>([]);
   const [isolatedMeshIndex, setIsolatedMeshIndex] = useState(0);
+  const [debugVisible, setDebugVisible] = useState(false);
 
   // Active Telemetry & Presets
   const [activeSceneIndex, setActiveSceneIndex] = useState(1);
@@ -55,6 +56,15 @@ export function SceneManager() {
   const [showAirflow, setShowAirflow] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const handleModelLoaded = useCallback(
+    (isReal: boolean, reg: LaptopPartRegistry, mList?: string[]) => {
+      setIsRealGLB(isReal);
+      if (reg) setRegistryInfo(reg);
+      if (mList) setMeshList(mList);
+    },
+    []
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -81,7 +91,8 @@ export function SceneManager() {
           setKeyboardHighlight(state.keyboardHighlight);
           setPortHighlight(state.portHighlight);
           setShowAirflow(state.showAirflow);
-          setScrollProgress(state.progress);
+          const quantizedProgress = Math.round(state.progress * 100) / 100;
+          setScrollProgress((prev) => (prev === quantizedProgress ? prev : quantizedProgress));
         },
       });
     }, containerRef);
@@ -113,12 +124,9 @@ export function SceneManager() {
           portHighlight={portHighlight}
           visualDebugMode={visualDebugMode}
           isolatedMeshIndex={isolatedMeshIndex}
+          showDebugOverlays={debugVisible}
           showAirflow={showAirflow}
-          onModelLoaded={(isReal, reg, mList) => {
-            setIsRealGLB(isReal);
-            if (reg) setRegistryInfo(reg);
-            if (mList) setMeshList(mList);
-          }}
+          onModelLoaded={handleModelLoaded}
         />
       </div>
 
@@ -296,6 +304,7 @@ export function SceneManager() {
           onBacklightChange={(state) => setBacklightState(state)}
           onVisualDebugModeChange={(mode) => setVisualDebugMode(mode)}
           onIsolatedMeshChange={(idx) => setIsolatedMeshIndex(idx)}
+          onVisibilityChange={setDebugVisible}
         />
       </div>
     </div>

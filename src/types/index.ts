@@ -1,4 +1,3 @@
-import { Vector3, Euler } from 'three';
 import * as THREE from 'three';
 
 export interface TransformState {
