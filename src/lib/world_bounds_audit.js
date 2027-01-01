@@ -1,8 +1,12 @@
 const fs = require('fs');
-const * as THREE = require('three');
+const path = require('path');
 
-// Write a simple Three.js hierarchy evaluator
-const glbPath = 'C:/Users/manav/OneDrive/ACER-NITRO/public/models/nitro-anv15-41.glb';
+// GLB root node axis & orientation audit
+const glbPath = path.resolve(__dirname, '../../public/models/nitro-anv15-41.glb');
+if (!fs.existsSync(glbPath)) {
+  console.log('GLB file not found:', glbPath);
+  process.exit(1);
+}
 const buf = fs.readFileSync(glbPath);
 const jsonChunkLen = buf.readUInt32LE(12);
 const jsonBuf = buf.subarray(20, 20 + jsonChunkLen);

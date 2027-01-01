@@ -26,6 +26,7 @@ interface DebugPanelProps {
   onBacklightChange?: (state: KeyboardBacklightState) => void;
   onVisualDebugModeChange?: (mode: VisualDebugMode) => void;
   onIsolatedMeshChange?: (index: number) => void;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 export function DebugPanel({
@@ -47,8 +48,13 @@ export function DebugPanel({
   onBacklightChange,
   onVisualDebugModeChange,
   onIsolatedMeshChange,
+  onVisibilityChange,
 }: DebugPanelProps) {
   const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    onVisibilityChange?.(visible);
+  }, [visible, onVisibilityChange]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -59,7 +65,9 @@ export function DebugPanel({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.shiftKey && e.key.toLowerCase() === 'd') {
+      if (e.key === 'Escape') {
+        setVisible(false);
+      } else if (e.shiftKey && e.key.toLowerCase() === 'd') {
         setVisible((prev) => !prev);
       }
     };

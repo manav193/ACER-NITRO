@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
 import { useGLTF, Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { MODEL_PATH } from '@/lib/constants';
@@ -41,37 +40,75 @@ interface LaptopModelProps {
   portHighlight?: PortHighlightMode;
   visualDebugMode?: VisualDebugMode;
   isolatedMeshIndex?: number;
+  showDebugOverlays?: boolean;
   onModelLoaded?: (isRealGLB: boolean, registry: LaptopPartRegistry, meshList?: string[]) => void;
 }
 
-function BoundingBoxOverlay({ target, color, label }: { target: THREE.Object3D | null; color: string; label: string }) {
-  const [boxData, setBoxData] = useState<{ center: THREE.Vector3; size: THREE.Vector3 } | null>(null);
+class ModelErrorBoundary extends React.Component<
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { fallback: React.ReactNode; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
 
-  useFrame(() => {
-    if (!target) return;
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    // Fallback to procedural laptop when GLB asset is missing or fails to load
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[LaptopModel] Falling back to procedural model:', error.message);
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
+function BoundingBoxOverlay({ target, color, label }: { target: THREE.Object3D | null; color: string; label: string }) {
+  const [boxData, setBoxData] = useState<{ center: [number, number, number]; size: [number, number, number] } | null>(null);
+
+  useEffect(() => {
+    if (!target) {
+      setBoxData(null);
+      return;
+    }
+    target.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(target);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(center);
     if (size.x > 0 && size.y > 0 && size.z > 0) {
-      setBoxData({ center, size });
+      setBoxData({
+        center: [center.x, center.y, center.z],
+        size: [size.x, size.y, size.z],
+      });
+    } else {
+      setBoxData(null);
     }
-  });
+  }, [target]);
 
   if (!boxData) return null;
 
   return (
     <group position={boxData.center}>
       <mesh>
-        <boxGeometry args={[boxData.size.x, boxData.size.y, boxData.size.z]} />
+        <boxGeometry args={boxData.size} />
         <meshBasicMaterial color={color} wireframe />
       </mesh>
-      <Html center position={[0, boxData.size.y / 2 + 0.05, 0]}>
+      <Html center position={[0, boxData.size[1] / 2 + 0.05, 0]}>
         <div className="bg-black/90 text-white font-mono text-[9px] px-2 py-0.5 rounded border border-slate-700 whitespace-nowrap shadow-lg select-none pointer-events-none">
           <span style={{ color }}>● {label}</span>
           <br />
-          Size: [{boxData.size.x.toFixed(2)}, {boxData.size.y.toFixed(2)}, {boxData.size.z.toFixed(2)}]
+          Size: [{boxData.size[0].toFixed(2)}, {boxData.size[1].toFixed(2)}, {boxData.size[2].toFixed(2)}]
         </div>
       </Html>
     </group>
@@ -167,25 +204,7 @@ function InstancedKeycapDeck({
   );
 }
 
-export function LaptopModel({
-  reducedMotion = false,
-  backlightState = 'ACTIVE',
-  fanHighlight = 'NONE',
-  keyboardHighlight = 'NONE',
-  portHighlight = 'NONE',
-  visualDebugMode = 'ALL_OVERLAYS',
-  isolatedMeshIndex = 0,
-  onModelLoaded,
-}: LaptopModelProps) {
-  const groupRef = useRef<THREE.Group>(null);
-  const [modelStatus, setModelStatus] = useState<'LOADING' | 'SUCCESS' | 'ERROR'>('LOADING');
-  const registryRef = useRef<LaptopPartRegistry>({});
-  const normalizedSceneRef = useRef<THREE.Object3D | null>(null);
-  const meshNodesRef = useRef<THREE.Mesh[]>([]);
-  const deckNodeRef = useRef<THREE.Object3D | null>(null);
-  const displayNodeRef = useRef<THREE.Object3D | null>(null);
-
-  // Dynamic 165Hz Display Texture Generator
+function useDisplayCanvas(): THREE.CanvasTexture | null {
   const displayCanvas = useMemo(() => {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
@@ -242,7 +261,6 @@ export function LaptopModel({
     return texture;
   }, []);
 
-  // Texture Memory Cleanup on Unmount
   useEffect(() => {
     return () => {
       if (displayCanvas) {
@@ -251,13 +269,31 @@ export function LaptopModel({
     };
   }, [displayCanvas]);
 
-  // Safe GLB Load
-  let gltfData: any = null;
-  try {
-    gltfData = useGLTF(MODEL_PATH, true);
-  } catch (err) {
-    // Model not found fallback
-  }
+  return displayCanvas;
+}
+
+function GLBLaptopScene({
+  backlightState = 'ACTIVE',
+  keyboardHighlight = 'NONE',
+  portHighlight = 'NONE',
+  visualDebugMode = 'ALL_OVERLAYS',
+  isolatedMeshIndex = 0,
+  showDebugOverlays = false,
+  onModelLoaded,
+}: LaptopModelProps) {
+  const groupRef = useRef<THREE.Group>(null);
+  const registryRef = useRef<LaptopPartRegistry>({});
+  const normalizedSceneRef = useRef<THREE.Object3D | null>(null);
+  const [meshNodes, setMeshNodes] = useState<THREE.Mesh[]>([]);
+  const [deckNode, setDeckNode] = useState<THREE.Object3D | null>(null);
+  const [displayNode, setDisplayNode] = useState<THREE.Object3D | null>(null);
+  const onModelLoadedRef = useRef(onModelLoaded);
+  onModelLoadedRef.current = onModelLoaded;
+
+  const displayCanvas = useDisplayCanvas();
+
+  // Let Suspense handle loading promises and ModelErrorBoundary handle missing/corrupt GLB errors
+  const gltfData = useGLTF(MODEL_PATH, true);
 
   useEffect(() => {
     if (groupRef.current) {
@@ -265,103 +301,88 @@ export function LaptopModel({
     }
   }, []);
 
+  // Initialize GLB normalization, part registry, and mesh metadata once per scene instance
   useEffect(() => {
-    if (gltfData && gltfData.scene) {
-      // Guarantee normalizeLaptopTransform runs ONCE per scene instance
-      if (normalizedSceneRef.current !== gltfData.scene) {
-        normalizeLaptopTransform(gltfData.scene, 2.4);
-        normalizedSceneRef.current = gltfData.scene;
-      }
+    if (!gltfData?.scene) return;
 
-      const reg = registerLaptopParts(gltfData.scene);
-      registryRef.current = reg;
-
-      // Extract all GLB meshes for isolation stepper & logging
-      const meshes: THREE.Mesh[] = [];
-      gltfData.scene.traverse((child: any) => {
-        if (child.isMesh) {
-          meshes.push(child);
-          const meshName = child.name ? child.name.toLowerCase() : '';
-          if (meshName.includes('plane.077') || meshName.includes('keyboard')) {
-            deckNodeRef.current = child;
-          }
-          if (meshName === 'object_8') {
-            displayNodeRef.current = child;
-          }
-        }
-      });
-      meshNodesRef.current = meshes;
-
-      const meshNames = meshes.map((m, idx) => `[${idx}] ${m.name || 'unnamed'} (${(m.material as any)?.name || 'no-mat'})`);
-
-      // Handle SINGLE_MESH_STEPPER mode
-      if (visualDebugMode === 'SINGLE_MESH_STEPPER') {
-        meshes.forEach((m, idx) => {
-          m.visible = idx === isolatedMeshIndex;
-        });
-      } else {
-        meshes.forEach((m) => {
-          m.visible = true;
-        });
-      }
-
-      // STRICT MESH TARGETING: Target ONLY actual physical screen mesh primitive object_8
-      const shouldApplyDisplay = visualDebugMode === 'ALL_OVERLAYS' || visualDebugMode === 'GLB_DISPLAY';
-
-      gltfData.scene.traverse((child: any) => {
-        if (child.isMesh && child.material) {
-          const meshName = child.name ? child.name.toLowerCase() : '';
-
-          if (meshName === 'object_8' && displayCanvas && shouldApplyDisplay) {
-            child.material.map = displayCanvas;
-            child.material.color = new THREE.Color('#ffffff');
-            child.material.emissive = new THREE.Color('#000000');
-            child.material.side = THREE.FrontSide;
-            child.material.needsUpdate = true;
-          }
-        }
-      });
-
-      setModelStatus('SUCCESS');
-      onModelLoaded?.(true, reg, meshNames);
-    } else {
-      if (groupRef.current) {
-        const reg = registerLaptopParts(groupRef.current);
-        registryRef.current = reg;
-        setModelStatus('ERROR');
-        onModelLoaded?.(false, reg, []);
-      }
+    if (normalizedSceneRef.current !== gltfData.scene) {
+      normalizeLaptopTransform(gltfData.scene, 2.4);
+      normalizedSceneRef.current = gltfData.scene;
     }
-  }, [gltfData, displayCanvas, visualDebugMode, isolatedMeshIndex, onModelLoaded]);
 
-  // Remove additive position drift! GSAP/LaptopController owns animation position.
-  useFrame(() => {
-    // Zero Y-position mutation inside useFrame
-  });
+    const reg = registerLaptopParts(gltfData.scene);
+    registryRef.current = reg;
+
+    const meshes: THREE.Mesh[] = [];
+    let foundDeck: THREE.Object3D | null = null;
+    let foundDisplay: THREE.Object3D | null = null;
+
+    gltfData.scene.traverse((child: any) => {
+      if (child.isMesh) {
+        meshes.push(child);
+        const meshName = child.name ? child.name.toLowerCase() : '';
+        if (meshName.includes('plane.077') || meshName.includes('keyboard')) {
+          foundDeck = child;
+        }
+        if (meshName === 'object_8') {
+          foundDisplay = child;
+        }
+      }
+    });
+
+    setMeshNodes(meshes);
+    setDeckNode(foundDeck);
+    setDisplayNode(foundDisplay);
+
+    const meshNames = meshes.map(
+      (m, idx) => `[${idx}] ${m.name || 'unnamed'} (${(m.material as any)?.name || 'no-mat'})`
+    );
+
+    onModelLoadedRef.current?.(true, reg, meshNames);
+  }, [gltfData]);
+
+  // Apply visual debug isolation & display canvas texture when debug mode or texture changes
+  useEffect(() => {
+    if (!gltfData?.scene) return;
+
+    if (visualDebugMode === 'SINGLE_MESH_STEPPER') {
+      meshNodes.forEach((m, idx) => {
+        m.visible = idx === isolatedMeshIndex;
+      });
+    } else {
+      meshNodes.forEach((m) => {
+        m.visible = true;
+      });
+    }
+
+    const shouldApplyDisplay = visualDebugMode === 'ALL_OVERLAYS' || visualDebugMode === 'GLB_DISPLAY';
+
+    gltfData.scene.traverse((child: any) => {
+      if (child.isMesh && child.material) {
+        const meshName = child.name ? child.name.toLowerCase() : '';
+
+        if (meshName === 'object_8' && displayCanvas && shouldApplyDisplay) {
+          child.material.map = displayCanvas;
+          child.material.color = new THREE.Color('#ffffff');
+          child.material.emissive = new THREE.Color('#000000');
+          child.material.side = THREE.FrontSide;
+          child.material.needsUpdate = true;
+        }
+      }
+    });
+  }, [gltfData, meshNodes, displayCanvas, visualDebugMode, isolatedMeshIndex]);
 
   const backlightConfig = BACKLIGHT_STATES[backlightState] || BACKLIGHT_STATES.ACTIVE;
 
-  // Fan highlight emissive colors
-  const leftFanEmissive = fanHighlight === 'LEFT' || fanHighlight === 'BOTH' ? '#ff3b00' : '#0a0a0d';
-  const leftFanIntensity = fanHighlight === 'LEFT' || fanHighlight === 'BOTH' ? 0.6 : 0;
-
-  const rightFanEmissive = fanHighlight === 'RIGHT' || fanHighlight === 'BOTH' ? '#3b82f6' : '#0a0a0d';
-  const rightFanIntensity = fanHighlight === 'RIGHT' || fanHighlight === 'BOTH' ? 0.6 : 0;
-
-  // Keyboard deck highlight states
-  const numpadEmissive = keyboardHighlight === 'NUMPAD' || keyboardHighlight === 'FULL_INPUT' ? '#ffffff' : backlightConfig.color;
-  const numpadIntensity = keyboardHighlight === 'NUMPAD' ? 0.8 : backlightConfig.intensity;
-
-  const nitroSenseEmissive = keyboardHighlight === 'NITROSENSE' || keyboardHighlight === 'FULL_INPUT' ? '#ff3b00' : '#ff3b00';
+  const nitroSenseEmissive = '#ff3b00';
   const nitroSenseIntensity = keyboardHighlight === 'NITROSENSE' ? 1.0 : 0.6;
 
-  const copilotEmissive = keyboardHighlight === 'COPILOT' || keyboardHighlight === 'FULL_INPUT' ? '#3b82f6' : '#3b82f6';
+  const copilotEmissive = '#3b82f6';
   const copilotIntensity = keyboardHighlight === 'COPILOT' ? 1.0 : 0.4;
 
   const trackpadEmissive = keyboardHighlight === 'TRACKPAD' || keyboardHighlight === 'FULL_INPUT' ? '#38bdf8' : '#000000';
   const trackpadIntensity = keyboardHighlight === 'TRACKPAD' ? 0.4 : 0;
 
-  // Port highlight emissive colors
   const leftPortsEmissive =
     portHighlight === 'LEFT_ALL' ||
     portHighlight === 'POWER_ETHERNET' ||
@@ -371,22 +392,28 @@ export function LaptopModel({
       ? '#ff3b00'
       : '#334155';
   const leftPortsIntensity =
-    portHighlight === 'POWER_ETHERNET' || portHighlight === 'HDMI' || portHighlight === 'USB_C' ? 0.8 : portHighlight === 'LEFT_ALL' || portHighlight === 'ALL_PORTS' ? 0.4 : 0;
+    portHighlight === 'POWER_ETHERNET' || portHighlight === 'HDMI' || portHighlight === 'USB_C'
+      ? 0.8
+      : portHighlight === 'LEFT_ALL' || portHighlight === 'ALL_PORTS'
+      ? 0.4
+      : 0;
 
   const rightPortsEmissive =
     portHighlight === 'RIGHT_ALL' || portHighlight === 'RIGHT_USB_A' || portHighlight === 'HEADPHONE' || portHighlight === 'ALL_PORTS'
       ? '#3b82f6'
       : '#334155';
   const rightPortsIntensity =
-    portHighlight === 'RIGHT_USB_A' || portHighlight === 'HEADPHONE' ? 0.8 : portHighlight === 'RIGHT_ALL' || portHighlight === 'ALL_PORTS' ? 0.4 : 0;
+    portHighlight === 'RIGHT_USB_A' || portHighlight === 'HEADPHONE'
+      ? 0.8
+      : portHighlight === 'RIGHT_ALL' || portHighlight === 'ALL_PORTS'
+      ? 0.4
+      : 0;
 
   // Update specific node materials for GLB loaded model
   useEffect(() => {
-    if (modelStatus !== 'SUCCESS' || !registryRef.current) return;
-
     const reg = registryRef.current;
+    if (!reg) return;
 
-    // NitroSense / Turbo Button node highlight
     if (reg.nitroSenseKey) {
       reg.nitroSenseKey.traverse((child: any) => {
         if (child.isMesh && child.material) {
@@ -396,7 +423,6 @@ export function LaptopModel({
       });
     }
 
-    // Trackpad node highlight
     if (reg.trackpad) {
       reg.trackpad.traverse((child: any) => {
         if (child.isMesh && child.material) {
@@ -405,42 +431,40 @@ export function LaptopModel({
         }
       });
     }
-  }, [modelStatus, keyboardHighlight, nitroSenseEmissive, nitroSenseIntensity, trackpadEmissive, trackpadIntensity]);
+  }, [keyboardHighlight, nitroSenseEmissive, nitroSenseIntensity, trackpadEmissive, trackpadIntensity]);
 
   const showKeycaps = visualDebugMode === 'ALL_OVERLAYS' || visualDebugMode === 'GLB_KEYCAPS';
   const showPortInserts = visualDebugMode === 'ALL_OVERLAYS';
-  const activeIsolatedMesh = meshNodesRef.current[isolatedMeshIndex] || null;
+  const activeIsolatedMesh = meshNodes[isolatedMeshIndex] || null;
 
-  // Real GLB Scene render (SUCCESS status state guarantees 100% deterministic model render)
-  if (modelStatus === 'SUCCESS' && gltfData?.scene) {
-    return (
-      <group ref={groupRef} position={[0, 0.0, 0]} rotation={[0.15, -0.45, 0.05]}>
-        <primitive object={gltfData.scene} />
+  return (
+    <group ref={groupRef} position={[0, 0.0, 0]} rotation={[0.15, -0.45, 0.05]}>
+      <primitive object={gltfData.scene} />
 
-        {/* GPU-Instanced Keycap Deck Overlay (102 Keys seated flush on Plane.077_10) */}
-        {showKeycaps ? (
-          <InstancedKeycapDeck
-            backlightColor={backlightConfig.color}
-            backlightIntensity={backlightConfig.intensity}
-            keyboardHighlight={keyboardHighlight}
-          />
-        ) : null}
+      {/* GPU-Instanced Keycap Deck Overlay (102 Keys seated flush on Plane.077_10) */}
+      {showKeycaps ? (
+        <InstancedKeycapDeck
+          backlightColor={backlightConfig.color}
+          backlightIntensity={backlightConfig.intensity}
+          keyboardHighlight={keyboardHighlight}
+        />
+      ) : null}
 
-        {/* Bounding Box Debug Overlay with Colored Labels */}
-        {visualDebugMode === 'SINGLE_MESH_STEPPER' && activeIsolatedMesh ? (
-          <BoundingBoxOverlay
-            target={activeIsolatedMesh}
-            color="#f59e0b"
-            label={`Isolated Mesh: ${activeIsolatedMesh.name || 'unnamed'}`}
-          />
-        ) : null}
+      {/* Bounding Box Debug Overlays (visible only when Debug Inspector is open) */}
+      {showDebugOverlays && visualDebugMode === 'SINGLE_MESH_STEPPER' && activeIsolatedMesh ? (
+        <BoundingBoxOverlay
+          target={activeIsolatedMesh}
+          color="#f59e0b"
+          label={`Isolated Mesh: ${activeIsolatedMesh.name || 'unnamed'}`}
+        />
+      ) : null}
 
-        {visualDebugMode !== 'GLB_ONLY' ? (
-          <>
-            <BoundingBoxOverlay target={deckNodeRef.current} color="#10b981" label="Keyboard Deck (Plane.077_10)" />
-            <BoundingBoxOverlay target={displayNodeRef.current} color="#3b82f6" label="Display Screen Primitive (object_8)" />
-          </>
-        ) : null}
+      {showDebugOverlays && visualDebugMode !== 'GLB_ONLY' ? (
+        <>
+          <BoundingBoxOverlay target={deckNode} color="#10b981" label="Keyboard Deck (Plane.077_10)" />
+          <BoundingBoxOverlay target={displayNode} color="#3b82f6" label="Display Screen Primitive (object_8)" />
+        </>
+      ) : null}
 
         {/* Spatial Overlay for Copilot Key */}
         {showKeycaps && (keyboardHighlight === 'COPILOT' || keyboardHighlight === 'FULL_INPUT') ? (
@@ -550,9 +574,75 @@ export function LaptopModel({
         ) : null}
       </group>
     );
-  }
+}
 
-  // Production-grade procedural model fallback (Only on ERROR status state)
+// Production-grade procedural model fallback (rendered only when GLB fails to load)
+function ProceduralLaptopFallback({
+  backlightState = 'ACTIVE',
+  fanHighlight = 'NONE',
+  keyboardHighlight = 'NONE',
+  portHighlight = 'NONE',
+  onModelLoaded,
+}: LaptopModelProps) {
+  const groupRef = useRef<THREE.Group>(null);
+  const onModelLoadedRef = useRef(onModelLoaded);
+  onModelLoadedRef.current = onModelLoaded;
+  const displayCanvas = useDisplayCanvas();
+
+  useEffect(() => {
+    if (groupRef.current) {
+      globalLaptopController.setGroup(groupRef.current);
+      const reg = registerLaptopParts(groupRef.current);
+      onModelLoadedRef.current?.(false, reg, []);
+    }
+  }, []);
+
+  const backlightConfig = BACKLIGHT_STATES[backlightState] || BACKLIGHT_STATES.ACTIVE;
+
+  const leftFanEmissive = fanHighlight === 'LEFT' || fanHighlight === 'BOTH' ? '#ff3b00' : '#0a0a0d';
+  const leftFanIntensity = fanHighlight === 'LEFT' || fanHighlight === 'BOTH' ? 0.6 : 0;
+
+  const rightFanEmissive = fanHighlight === 'RIGHT' || fanHighlight === 'BOTH' ? '#3b82f6' : '#0a0a0d';
+  const rightFanIntensity = fanHighlight === 'RIGHT' || fanHighlight === 'BOTH' ? 0.6 : 0;
+
+  const numpadEmissive = keyboardHighlight === 'NUMPAD' || keyboardHighlight === 'FULL_INPUT' ? '#ffffff' : backlightConfig.color;
+  const numpadIntensity = keyboardHighlight === 'NUMPAD' ? 0.8 : backlightConfig.intensity;
+
+  const nitroSenseEmissive = '#ff3b00';
+  const nitroSenseIntensity = keyboardHighlight === 'NITROSENSE' ? 1.0 : 0.6;
+
+  const copilotEmissive = '#3b82f6';
+  const copilotIntensity = keyboardHighlight === 'COPILOT' ? 1.0 : 0.4;
+
+  const trackpadEmissive = keyboardHighlight === 'TRACKPAD' || keyboardHighlight === 'FULL_INPUT' ? '#38bdf8' : '#000000';
+  const trackpadIntensity = keyboardHighlight === 'TRACKPAD' ? 0.4 : 0;
+
+  const leftPortsEmissive =
+    portHighlight === 'LEFT_ALL' ||
+    portHighlight === 'POWER_ETHERNET' ||
+    portHighlight === 'HDMI' ||
+    portHighlight === 'USB_C' ||
+    portHighlight === 'ALL_PORTS'
+      ? '#ff3b00'
+      : '#334155';
+  const leftPortsIntensity =
+    portHighlight === 'POWER_ETHERNET' || portHighlight === 'HDMI' || portHighlight === 'USB_C'
+      ? 0.8
+      : portHighlight === 'LEFT_ALL' || portHighlight === 'ALL_PORTS'
+      ? 0.4
+      : 0;
+
+  const rightPortsEmissive =
+    portHighlight === 'RIGHT_ALL' || portHighlight === 'RIGHT_USB_A' || portHighlight === 'HEADPHONE' || portHighlight === 'ALL_PORTS'
+      ? '#3b82f6'
+      : '#334155';
+  const rightPortsIntensity =
+    portHighlight === 'RIGHT_USB_A' || portHighlight === 'HEADPHONE'
+      ? 0.8
+      : portHighlight === 'RIGHT_ALL' || portHighlight === 'ALL_PORTS'
+      ? 0.4
+      : 0;
+
   return (
     <group ref={groupRef} position={[0, 0.0, 0]} rotation={[0.15, -0.45, 0.05]}>
       {/* BASE CHASSIS */}
@@ -764,6 +854,14 @@ export function LaptopModel({
         </mesh>
       </group>
     </group>
+  );
+}
+
+export function LaptopModel(props: LaptopModelProps) {
+  return (
+    <ModelErrorBoundary fallback={<ProceduralLaptopFallback {...props} />}>
+      <GLBLaptopScene {...props} />
+    </ModelErrorBoundary>
   );
 }
 
